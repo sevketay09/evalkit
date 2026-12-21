@@ -145,6 +145,14 @@ def test_signed_result_verifies_with_the_registry_verifier(dataset: Any) -> None
         verify_attestation(tampered, signer, required=True)
 
 
+def test_signed_result_with_extras_still_verifies(dataset: Any) -> None:
+    signer = HmacSigner("eval-key-with-enough-entropy")
+    record = Harness("evalkit-0.1.0").run(dataset, lambda case: True)
+    payload = build_result(record, signer=signer, extras={"unlabeled_cases": 0})
+    assert payload["unlabeled_cases"] == 0
+    verify_attestation(payload, signer, required=True)
+
+
 def test_zero_cases_cannot_be_evidence() -> None:
     from datetime import UTC, datetime
 

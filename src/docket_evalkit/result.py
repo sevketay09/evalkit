@@ -55,11 +55,13 @@ def build_result(
         "finished_at": record.finished_at.isoformat(),
         "suites": suites,
     }
-    if signer is not None:
-        payload["attestation"] = build_attestation(payload, signer)
     if extras:
         # Registry ek alanlara izin veriyor; etiketsiz vaka sayısı görünür kalsın.
+        # Extras MUST be added before the attestation: the signature covers every
+        # field except `attestation`, so adding a field afterwards invalidates it.
         payload.update({key: value for key, value in extras.items() if key not in payload})
+    if signer is not None:
+        payload["attestation"] = build_attestation(payload, signer)
 
     try:
         parse_eval_result(payload)

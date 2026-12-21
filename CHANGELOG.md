@@ -2,6 +2,13 @@
 
 Both releases are published from this repository by tag (`v*`) through PyPI's trusted publisher.
 
+## 0.1.3
+
+- **Fix: signing with extras produced an invalid attestation.** `build_result` added
+  `unlabeled_cases` after computing the attestation, so `signed_hash` no longer matched the
+  payload and the registry rejected it with `attestation does not cover this payload`. Extras
+  are now applied before signing; a regression test verifies a signed payload with extras.
+
 ## 0.1.2
 
 - **Follows `docket-sdk` 0.2.0.** The dependency was pinned to `<0.2`, which made a pip install of
