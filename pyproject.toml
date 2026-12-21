@@ -1,6 +1,6 @@
 [project]
 name = "docket-evalkit"
-version = "0.1.3"
+version = "0.1.4"
 description = "Eval harness that produces the evidence a registry can refuse: content-addressed dataset, pinned harness, signed result, regression gate"
 readme = "README.md"
 license = { text = "MIT" }

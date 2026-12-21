@@ -90,9 +90,12 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     harness = Harness(args.harness_version, timeout_s=args.timeout)
     record = harness.run(dataset, target, suite=args.suite or dataset.name)
+    extras: dict[str, Any] = {"unlabeled_cases": unlabeled}
+    if args.package_digest:
+        extras["package_digest"] = args.package_digest
     try:
         payload = build_result(
-            record, threshold=args.threshold, signer=signer, extras={"unlabeled_cases": unlabeled}
+            record, threshold=args.threshold, signer=signer, extras=extras
         )
     except Exception as exc:  # noqa: BLE001
         print(f"[FAIL] {exc}", file=sys.stderr)
@@ -195,6 +198,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--out", required=True)
     run.add_argument("--cases-out")
     run.add_argument("--sign-key-env", help="env var holding the HMAC key for the attestation")
+    run.add_argument("--package-digest", help="content digest of the evaluated agent package (bound into signed evidence)")
     run.add_argument("--baseline")
     run.add_argument("--baseline-cases")
     run.add_argument("--max-drop", type=float, default=0.02)

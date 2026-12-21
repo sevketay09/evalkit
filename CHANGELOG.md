@@ -2,6 +2,12 @@
 
 Both releases are published from this repository by tag (`v*`) through PyPI's trusted publisher.
 
+## 0.1.4
+
+- `run --package-digest <sha256:…>` records the evaluated agent package's content digest in the
+  signed evidence (`package_digest` extra). The registry can now refuse eval evidence produced
+  for different prompt/skill content than the manifest's `content_digest`.
+
 ## 0.1.3
 
 - **Fix: signing with extras produced an invalid attestation.** `build_result` added
