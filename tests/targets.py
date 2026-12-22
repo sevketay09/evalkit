@@ -31,3 +31,12 @@ def crashes(case: Any) -> bool:
 def slow(case: Any) -> bool:
     time.sleep(0.3)
     return True
+
+
+_attempts: dict[str, int] = {}
+
+
+def flaky(case: Any) -> bool:
+    """`case-2` fails on its second attempt of every three."""
+    _attempts[case.id] = _attempts.get(case.id, 0) + 1
+    return case.id != "case-2" or _attempts[case.id] % 3 != 2

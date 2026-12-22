@@ -2,6 +2,14 @@
 
 Both releases are published from this repository by tag (`v*`) through PyPI's trusted publisher.
 
+## Unreleased
+
+- `run --workers N`, `--repeat k` and `--repeat-tag`: parallel and repeated runs.
+- `run --subject-manifest`: signed `subject` block (`manifest_hash`, `package_digest`); `check`
+  prints the tested versions.
+- A timed-out case no longer blocks the run until its call returns; live calls are capped.
+- Needs `docket-sdk` 0.3 and PyYAML.
+
 ## 0.1.4
 
 - `run --package-digest <sha256:…>` records the evaluated agent package's content digest in the

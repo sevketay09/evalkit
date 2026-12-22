@@ -6,7 +6,7 @@ sonuç ve baseline'a karşı regresyon kapısı.
 """
 
 from .dataset import Case, Dataset, DatasetError, canonical_hash, load_dataset
-from .harness import CaseResult, Harness, RunRecord
+from .harness import CaseResult, Harness, HarnessError, RunRecord
 from .regression import RegressionReport, compare, summary
 from .result import ResultError, build_result, load_cases, write_cases
 from .traces import TraceImport, cases_from_journal, load_journal, load_labels
@@ -19,6 +19,7 @@ __all__ = [
     "Dataset",
     "DatasetError",
     "Harness",
+    "HarnessError",
     "RegressionReport",
     "ResultError",
     "RunRecord",

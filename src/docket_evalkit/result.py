@@ -55,6 +55,12 @@ def build_result(
         "finished_at": record.finished_at.isoformat(),
         "suites": suites,
     }
+    if record.repeat > 1:
+        # `total_cases` vaka sayısı olarak kalır; deneme sayısı ayrı alandır.
+        payload["repeat"] = record.repeat
+        payload["total_attempts"] = record.total_attempts
+        if record.repeat_tag:
+            payload["repeat_tag"] = record.repeat_tag
     if extras:
         # Registry ek alanlara izin veriyor; etiketsiz vaka sayısı görünür kalsın.
         # Extras MUST be added before the attestation: the signature covers every
@@ -88,3 +94,16 @@ def load_cases(path: str | Path) -> dict[str, bool]:
         row = json.loads(line)
         results[row["case_id"]] = bool(row["passed"])
     return results
+
+
+def flaky_lines(path: str | Path) -> list[str]:
+    """Denemelerinin bir kısmını geçemeyen vakalar, vaka kanıt dosyasından."""
+    lines = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        row = json.loads(line) if line.strip() else {}
+        if row.get("passed_attempts", 0) < row.get("attempts", 0):
+            lines.append(
+                f"  ✗ {row['case_id']}: {row['passed_attempts']} of {row['attempts']} "
+                "attempts passed"
+            )
+    return lines

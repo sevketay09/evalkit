@@ -17,9 +17,10 @@ from typing import Any
 from docket.signers import HmacSigner
 
 from .dataset import load_dataset
-from .harness import Harness
+from .harness import Harness, HarnessError
 from .regression import compare, summary
-from .result import build_result, load_cases, write_cases
+from .result import build_result, flaky_lines, load_cases, write_cases
+from .subject import SubjectError, describe, load_subject
 
 
 def _load_target(spec: str) -> Any:
@@ -80,6 +81,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     dataset = load_dataset(args.dataset, name=args.name)
     unlabeled = sum(1 for case in dataset.cases if case.expected is None)
     target = _load_target(args.target)
+    subject = load_subject(args.subject_manifest) if args.subject_manifest else None
+    package_digest = args.package_digest
+    if subject and "package_digest" in subject:
+        if package_digest not in (None, subject["package_digest"]):
+            raise SubjectError("--package-digest differs from the subject manifest")
+        package_digest = subject["package_digest"]
 
     signer = None
     if args.sign_key_env:
@@ -89,14 +96,21 @@ def cmd_run(args: argparse.Namespace) -> int:
         signer = HmacSigner(key)
 
     harness = Harness(args.harness_version, timeout_s=args.timeout)
-    record = harness.run(dataset, target, suite=args.suite or dataset.name)
+    record = harness.run(
+        dataset,
+        target,
+        suite=args.suite or dataset.name,
+        workers=args.workers,
+        repeat=args.repeat,
+        repeat_tag=args.repeat_tag,
+    )
     extras: dict[str, Any] = {"unlabeled_cases": unlabeled}
-    if args.package_digest:
-        extras["package_digest"] = args.package_digest
+    if package_digest:
+        extras["package_digest"] = package_digest
+    if subject:
+        extras["subject"] = subject
     try:
-        payload = build_result(
-            record, threshold=args.threshold, signer=signer, extras=extras
-        )
+        payload = build_result(record, threshold=args.threshold, signer=signer, extras=extras)
     except Exception as exc:  # noqa: BLE001
         print(f"[FAIL] {exc}", file=sys.stderr)
         return 1
@@ -115,7 +129,9 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     if unlabeled:
         print(f"  ! {unlabeled} case(s) are unlabelled: their failures may be missing expectations")
-    failures = [case for case in record.cases if not case.passed]
+    for line in flaky_lines(cases_path):
+        print(line)
+    failures = [case for case in record.cases if not case.passed and case.passed_attempts == 0]
     for case in failures[:10]:
         print(f"  ✗ {case.case_id}: {case.error or case.output}")
     if len(failures) > 10:
@@ -173,6 +189,13 @@ def cmd_check(args: argparse.Namespace) -> int:
         allow_dataset_change=args.allow_dataset_change,
     )
     print(summary(report))
+    if "subject" in baseline or "subject" in current:
+        print(f"  · baseline: {describe(baseline)}")
+        print(f"  · current: {describe(current)}")
+    result_cases = Path(args.result_cases or Path(args.result).with_suffix(".cases.jsonl"))
+    if result_cases.exists():
+        for line in flaky_lines(result_cases):
+            print(line)
     return 0 if report.passed else 1
 
 
@@ -195,10 +218,22 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--harness-version", required=True)
     run.add_argument("--threshold", type=float, default=0.9)
     run.add_argument("--timeout", type=float, default=30.0)
+    run.add_argument("--workers", type=int, default=1, help="cases run in parallel")
+    run.add_argument(
+        "--repeat", type=int, default=1, help="attempts per case; all of them must pass"
+    )
+    run.add_argument("--repeat-tag", help="repeat only the cases carrying this tag")
+    run.add_argument(
+        "--subject-manifest",
+        help="agent manifest of the version under test; fills the signed `subject` block",
+    )
     run.add_argument("--out", required=True)
     run.add_argument("--cases-out")
     run.add_argument("--sign-key-env", help="env var holding the HMAC key for the attestation")
-    run.add_argument("--package-digest", help="content digest of the evaluated agent package (bound into signed evidence)")
+    run.add_argument(
+        "--package-digest",
+        help="content digest of the evaluated agent package (bound into signed evidence)",
+    )
     run.add_argument("--baseline")
     run.add_argument("--baseline-cases")
     run.add_argument("--max-drop", type=float, default=0.02)
@@ -240,9 +275,12 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return int(args.func(args))
-    except DatasetError as exc:
+    except (DatasetError, SubjectError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    except HarnessError as exc:
+        print(f"[FAIL] {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":  # pragma: no cover

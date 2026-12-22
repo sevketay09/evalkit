@@ -54,6 +54,13 @@ def compare(
             f"{current.get('harness_version')}; results are not comparable"
         )
 
+    settings = [(r.get("repeat", 1), r.get("repeat_tag")) for r in (baseline, current)]
+    if settings[0] != settings[1]:
+        report.fail(
+            f"repeat settings changed (repeat, tag): {settings[0]} → {settings[1]}; "
+            "results are not comparable"
+        )
+
     baseline_rate = float(baseline.get("success_rate") or 0.0)
     current_rate = float(current.get("success_rate") or 0.0)
     report.success_rate_delta = round(current_rate - baseline_rate, 6)

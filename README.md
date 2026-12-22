@@ -93,9 +93,23 @@ add up to `total_cases`.
 - `(passed, output)`
 - `{"passed": bool, "output": ..., "error": ...}`
 
-A raised exception is recorded as a failure with its type and message. Timeouts are per case; a timed
+A raised exception is recorded as a failure with its type and message. Timeouts are per call; a timed
 out case fails. Python cannot kill a running thread, so a hung target keeps its thread alive — put a
-timeout inside network calls as well.
+timeout inside network calls as well. At most `2 × --workers` calls may be alive; if hung calls fill
+that limit the run stops and writes no evidence.
+
+## Parallel and repeated runs
+
+`--workers N` runs cases in parallel (the target must be thread-safe); result order and numbers do
+not change. `--repeat k` runs each case `k` times and passes it only if every attempt passes;
+`--repeat-tag critical` limits this to cases with that tag. The case file records
+`passed_attempts`, the result records `repeat`, `repeat_tag` and `total_attempts`
+(`total_cases` still counts cases), and results with different repeat settings are not comparable.
+
+## Which version was tested
+
+`--subject-manifest manifest.yaml` computes `manifest_hash` (and `package_digest`, if the manifest
+has one) and writes a signed `subject` block. `check` prints the version behind each result.
 
 ## Signing
 
@@ -145,7 +159,7 @@ imported 2 case(s) from 3 run(s) · 1 labelled · 1 unlabelled · 1 failed run(s
 ## PyPI
 
 Distribution name: **`docket-evalkit`** (import `docket_evalkit`, CLI `docket-evalkit`); `0.1.0` is
-on the index, published by tag from this repository. Depends on `docket-sdk>=0.2.0,<0.3` and nothing else beyond the standard library.
+on the index, published by tag from this repository. Depends on `docket-sdk>=0.3.0,<0.4`, PyYAML and nothing else beyond the standard library.
 
 Publishing is OIDC-only: `publish.yml` runs on a `v*` tag with `environment: pypi`, and its preflight
 stops early — with the owner's name — when that version already exists. No token in the repo.
