@@ -10,16 +10,25 @@ import argparse
 import importlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
 
-from docket.signers import HmacSigner
+from docket.signers import Ed25519Signer, HmacSigner, Signer, SignerError
 
 from .dataset import load_dataset
 from .harness import Harness, HarnessError
 from .regression import compare, summary
-from .result import build_result, flaky_lines, load_cases, write_cases
+from .result import (
+    build_result,
+    evidence_note,
+    flaky_lines,
+    load_cases,
+    load_rows,
+    usage_line,
+    write_cases,
+)
 from .subject import SubjectError, describe, load_subject
 
 
@@ -32,6 +41,46 @@ def _load_target(spec: str) -> Any:
     for part in attribute.split("."):
         target = getattr(target, part)
     return target
+
+
+def _trace_url(template: str) -> str:
+    if "{trace_id}" not in template:
+        raise argparse.ArgumentTypeError("the trace URL needs a {trace_id} placeholder")
+    return template
+
+
+def _signer(args: argparse.Namespace) -> Signer | None:
+    """HMAC is the default; Ed25519 needs both the private key file and its key id."""
+    if args.sign_ed25519_key or args.sign_kid:
+        if args.sign_key_env:
+            raise SystemExit("use either --sign-key-env or --sign-ed25519-key, not both")
+        if not (args.sign_ed25519_key and args.sign_kid):
+            raise SystemExit("--sign-ed25519-key and --sign-kid go together")
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", args.sign_kid):
+            raise SystemExit("--sign-kid may hold letters, digits, '.', '_' and '-' only")
+        return Ed25519Signer(private_key_path=args.sign_ed25519_key, kid=args.sign_kid)
+    if not args.sign_key_env:
+        return None
+    key = os.environ.get(args.sign_key_env)
+    if not key:
+        raise SystemExit(f"environment variable {args.sign_key_env} is not set")
+    return HmacSigner(key)
+
+
+def _report_lines(
+    report: Any, baseline_path: Path, current_path: Path, trace_url: str | None
+) -> list[str]:
+    """Trace and checks of each newly broken case, then cost and duration."""
+    if not current_path.exists():
+        return []
+    rows = load_rows(current_path)
+    lines = []
+    for case_id in report.new_failures:
+        if note := evidence_note(rows.get(case_id, {}), trace_url):
+            lines.append(f"  ✗ {case_id}: {note}")
+    if baseline_path.exists() and (usage := usage_line(load_rows(baseline_path), rows)):
+        lines.append(usage)
+    return lines
 
 
 def cmd_hash(args: argparse.Namespace) -> int:
@@ -88,12 +137,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             raise SubjectError("--package-digest differs from the subject manifest")
         package_digest = subject["package_digest"]
 
-    signer = None
-    if args.sign_key_env:
-        key = os.environ.get(args.sign_key_env)
-        if not key:
-            raise SystemExit(f"environment variable {args.sign_key_env} is not set")
-        signer = HmacSigner(key)
+    signer = _signer(args)
 
     harness = Harness(args.harness_version, timeout_s=args.timeout)
     record = harness.run(
@@ -134,6 +178,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     failures = [case for case in record.cases if not case.passed and case.passed_attempts == 0]
     for case in failures[:10]:
         print(f"  ✗ {case.case_id}: {case.error or case.output}")
+        if note := evidence_note(case.to_json(), args.trace_url):
+            print(f"    {note}")
     if len(failures) > 10:
         print(f"  … {len(failures) - 10} more failures in {cases_path}")
 
@@ -155,6 +201,9 @@ def cmd_run(args: argparse.Namespace) -> int:
             allow_dataset_change=args.allow_dataset_change,
         )
         print(summary(report))
+        old_path = Path(args.baseline_cases or Path(args.baseline).with_suffix(".cases.jsonl"))
+        for line in _report_lines(report, old_path, cases_path, args.trace_url):
+            print(line)
         if not report.passed:
             return 1
     if args.fail_on_unlabeled and unlabeled:
@@ -189,6 +238,10 @@ def cmd_check(args: argparse.Namespace) -> int:
         allow_dataset_change=args.allow_dataset_change,
     )
     print(summary(report))
+    old_path = Path(args.baseline_cases or Path(args.baseline).with_suffix(".cases.jsonl"))
+    new_path = Path(args.result_cases or Path(args.result).with_suffix(".cases.jsonl"))
+    for line in _report_lines(report, old_path, new_path, args.trace_url):
+        print(line)
     if "subject" in baseline or "subject" in current:
         print(f"  · baseline: {describe(baseline)}")
         print(f"  · current: {describe(current)}")
@@ -230,6 +283,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--out", required=True)
     run.add_argument("--cases-out")
     run.add_argument("--sign-key-env", help="env var holding the HMAC key for the attestation")
+    run.add_argument("--sign-ed25519-key", help="Ed25519 private key file (PEM), with --sign-kid")
+    run.add_argument("--sign-kid", help="key id written into the Ed25519 signature")
+    run.add_argument("--trace-url", type=_trace_url, help="link template with {trace_id}")
     run.add_argument(
         "--package-digest",
         help="content digest of the evaluated agent package (bound into signed evidence)",
@@ -265,6 +321,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--baseline-cases")
     check.add_argument("--max-drop", type=float, default=0.02)
     check.add_argument("--allow-dataset-change", action="store_true")
+    check.add_argument("--trace-url", type=_trace_url, help="link template with {trace_id}")
     check.set_defaults(func=cmd_check)
     return parser
 
@@ -275,7 +332,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return int(args.func(args))
-    except (DatasetError, SubjectError) as exc:
+    except (DatasetError, SubjectError, SignerError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except HarnessError as exc:

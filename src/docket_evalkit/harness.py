@@ -13,6 +13,8 @@ durur.
 
 from __future__ import annotations
 
+import math
+import re
 import sys
 import threading
 import time
@@ -24,6 +26,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .dataset import Case, Dataset
+
+# It ends up in a link, so nothing that could break out of a URL or a markdown line.
+TRACE_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
 TargetResult = bool | tuple[bool, Any] | dict[str, Any]
 Target = Callable[[Case], TargetResult]
@@ -43,6 +48,10 @@ class CaseResult:
     error: str | None = None
     attempts: int = 1
     passed_attempts: int = 0
+    # Optional, from the target; only in the per-case file, never in the signed summary.
+    trace_id: str | None = None
+    cost_usd: float | None = None
+    failed_checks: tuple[str, ...] = ()
 
     def to_json(self) -> dict[str, Any]:
         row = {
@@ -55,6 +64,12 @@ class CaseResult:
         }
         if self.attempts > 1:
             row |= {"attempts": self.attempts, "passed_attempts": self.passed_attempts}
+        if self.trace_id is not None:
+            row["trace_id"] = self.trace_id
+        if self.cost_usd is not None:
+            row["cost_usd"] = self.cost_usd
+        if self.failed_checks:
+            row["failed_checks"] = list(self.failed_checks)
         return row
 
 
@@ -99,6 +114,23 @@ def _interpret(value: TargetResult) -> tuple[bool, Any, str | None]:
     )
 
 
+def _extras(value: TargetResult) -> dict[str, Any]:
+    """The optional report fields of a dict result. An unusable value is left out: these are
+    for the reader and must not change whether a case passed."""
+    if not isinstance(value, dict):
+        return {}
+    extras: dict[str, Any] = {}
+    trace_id, cost, checks = (value.get(k) for k in ("trace_id", "cost_usd", "failed_checks"))
+    if isinstance(trace_id, str) and TRACE_ID_RE.fullmatch(trace_id):
+        extras["trace_id"] = trace_id
+    if isinstance(cost, int | float) and not isinstance(cost, bool) and 0 <= cost < math.inf:
+        extras["cost_usd"] = float(cost)
+    if isinstance(checks, list | tuple):
+        # One line each: a newline could forge a line of the report.
+        extras["failed_checks"] = tuple(" ".join(str(c).split())[:200] for c in checks[:20])
+    return extras
+
+
 class Harness:
     def __init__(self, version: str, *, timeout_s: float = 30.0) -> None:
         if not version:
@@ -132,7 +164,13 @@ class Harness:
             attempts = [self._attempt(case, target, slots) for _ in range(times)]
             # Kanıtta ilk başarısız deneme görünür.
             shown = next((a for a in attempts if not a.passed), attempts[0])
-            return replace(shown, attempts=times, passed_attempts=sum(a.passed for a in attempts))
+            costs = [a.cost_usd for a in attempts if a.cost_usd is not None]
+            return replace(
+                shown,
+                attempts=times,
+                passed_attempts=sum(a.passed for a in attempts),
+                cost_usd=sum(costs) if costs else None,
+            )
 
         pool = ThreadPoolExecutor(max_workers=workers)
         try:
@@ -203,4 +241,5 @@ class Harness:
             output=output,
             latency_ms=latency,
             error=error,
+            **_extras(value),
         )

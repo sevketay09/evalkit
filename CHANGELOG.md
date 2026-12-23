@@ -4,6 +4,12 @@ Both releases are published from this repository by tag (`v*`) through PyPI's tr
 
 ## Unreleased
 
+- A target may return `trace_id`, `cost_usd` and `failed_checks`. They go to the per-case file only;
+  the signed summary does not change. `check` and `run --baseline` print trace and failed checks of
+  each newly broken case (`--trace-url 'https://…/{trace_id}'` makes it a link) and compare cost and
+  duration, which never block.
+- `run --sign-ed25519-key <pem> --sign-kid <id>` signs the evidence with Ed25519. HMAC
+  (`--sign-key-env`) stays the default.
 - `run --workers N`, `--repeat k` and `--repeat-tag`: parallel and repeated runs.
 - `run --subject-manifest`: signed `subject` block (`manifest_hash`, `package_digest`); `check`
   prints the tested versions.

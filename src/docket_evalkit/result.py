@@ -12,6 +12,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from docket.eval_attestation import build_attestation
 from docket.eval_result import parse_eval_result
@@ -83,6 +84,43 @@ def write_cases(record: RunRecord, path: str | Path) -> tuple[Path, str]:
     body = "\n".join(lines) + "\n"
     file.write_text(body, encoding="utf-8")
     return file, "sha256:" + sha256(body.encode("utf-8")).hexdigest()
+
+
+def load_rows(path: str | Path) -> dict[str, dict[str, Any]]:
+    """case_id → its whole evidence row, for the report."""
+    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    return {row["case_id"]: row for row in map(json.loads, filter(str.strip, lines))}
+
+
+def evidence_note(row: dict[str, Any], trace_url: str | None = None) -> str:
+    """ "trace … · failed checks: …" of one case; empty when the target reported neither."""
+    notes = []
+    if trace_id := row.get("trace_id"):
+        link = trace_url.replace("{trace_id}", quote(trace_id, safe="")) if trace_url else trace_id
+        notes.append(f"trace {link}")
+    if checks := row.get("failed_checks"):
+        notes.append("failed checks: " + "; ".join(checks))
+    return " · ".join(notes)
+
+
+def usage_line(baseline: dict[str, dict], current: dict[str, dict]) -> str:
+    """Cost and duration against the baseline. For the reader only: it never blocks."""
+
+    def total(rows: dict[str, dict], key: str) -> float | None:
+        values = [row[key] for row in rows.values() if row.get(key) is not None]
+        return sum(values) if values else None
+
+    parts = []
+    for label, key, scale, digits, unit in (
+        ("cost", "cost_usd", 1.0, 4, " USD"),
+        ("duration", "latency_ms", 0.001, 1, "s"),
+    ):
+        now, before = total(current, key), total(baseline, key)
+        if now is None:
+            continue
+        delta = "" if before is None else f" ({(now - before) * scale:+.{digits}f})"
+        parts.append(f"{label} {now * scale:.{digits}f}{unit}{delta}")
+    return "  · " + ", ".join(parts) if parts else ""
 
 
 def load_cases(path: str | Path) -> dict[str, bool]:

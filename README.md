@@ -69,6 +69,14 @@ signature verified by the registry helper: sha256:f0bebe38ffe60810ac2…
 registry validator: 0.75 4 cases
 ```
 
+```bash
+docket-evalkit run ... --sign-ed25519-key eval.pem --sign-kid eval-1   # asymmetric evidence
+docket-evalkit check ... --trace-url 'https://traces.example/trace/{trace_id}'
+```
+
+A target that returns a dict may add `trace_id`, `cost_usd` and `failed_checks`. They are written
+to the per-case file only, shown next to each newly broken case, and never change the gate.
+
 A gate that only looks at `success_rate` misses the common case: one case fixed, another broken, the
 average unchanged. So the comparison also fails on *any* case that used to pass, on a shrinking
 dataset (`missing cases`), and on a changed dataset or harness unless you explicitly allow it.
